@@ -14,7 +14,7 @@ import {
   X,
   Menu,
 } from 'lucide-react';
-import { api } from './api/client';
+import { api, getStorageMode } from './api/client';
 import { currentMonthISO, formatINR, todayISO } from './utils/format';
 import Dashboard from './pages/Dashboard';
 import PatientRegister from './pages/PatientRegister';
@@ -29,6 +29,7 @@ export default function App() {
   const [followupInitialTab, setFollowupInitialTab] = useState('dueToday');
   const [refreshKey, setRefreshKey] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [storageMode, setStorageMode] = useState('sqlite');
 
   // Badges for nav
   const [badges, setBadges] = useState({
@@ -51,6 +52,10 @@ export default function App() {
 
   const triggerRefresh = useCallback(() => {
     setRefreshKey((k) => k + 1);
+  }, []);
+
+  useEffect(() => {
+    getStorageMode().then(setStorageMode);
   }, []);
 
   useEffect(() => {
@@ -364,15 +369,23 @@ export default function App() {
               </button>
             </div>
             <div className="p-5 space-y-4 text-sm text-slate-600">
-              <p>
-                Every visit, payment, and expense is saved immediately to your permanent local
-                SQLite database on disk (
-                <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
-                  data/atharva-clinic.db
-                </code>
-                ). Closing the browser or restarting your computer will never erase your clinic
-                records.
-              </p>
+              {storageMode === 'sqlite' ? (
+                <p>
+                  Every visit, payment, and expense is saved immediately to your permanent local
+                  SQLite database on disk (
+                  <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
+                    data/atharva-clinic.db
+                  </code>
+                  ). Closing the browser or restarting your computer will never erase your clinic
+                  records.
+                </p>
+              ) : (
+                <p>
+                  Running in browser-storage mode (static hosting). Every visit, payment, and
+                  expense is saved permanently in this browser&apos;s local storage across closes
+                  and restarts. Download a JSON backup anytime to move data between devices.
+                </p>
+              )}
               <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
                 <button
                   type="button"
