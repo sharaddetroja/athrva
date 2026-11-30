@@ -1,0 +1,23 @@
+{
+  "name": "atharva-homeopathy-clinic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Simple Clinic Management System for Atharva Homeopathy, Morbi",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev:server": "node server/index.js",
+    "dev:client": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "lucide-react": "^1.0.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "vite": "^7.1.0"
+  }
+}
