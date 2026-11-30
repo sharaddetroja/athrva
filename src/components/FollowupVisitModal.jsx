@@ -3,6 +3,7 @@ import { X, CalendarPlus, CheckCircle2 } from 'lucide-react';
 import { api } from '../api/client';
 import { computeFees, formatINR, todayISO } from '../utils/format';
 import { PaymentStatusBadge } from './StatusBadge';
+import FollowupDateField from './FollowupDateField';
 
 export default function FollowupVisitModal({ patient, onClose, onSuccess }) {
   const [visitDate, setVisitDate] = useState(todayISO());
@@ -101,7 +102,7 @@ export default function FollowupVisitModal({ patient, onClose, onSuccess }) {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Visit Date
@@ -114,17 +115,13 @@ export default function FollowupVisitModal({ patient, onClose, onSuccess }) {
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Next Follow-up Date (Optional)
-              </label>
-              <input
-                type="date"
-                value={nextFollowupDate}
-                onChange={(e) => setNextFollowupDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
-              />
-            </div>
+            <FollowupDateField
+              label="Next Follow-up Date (Optional)"
+              baseDate={visitDate}
+              value={nextFollowupDate}
+              onChange={setNextFollowupDate}
+              compact
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -12,6 +12,7 @@ import {
 import { api } from '../api/client';
 import { computeFees, formatDateDisplay, formatINR, todayISO } from '../utils/format';
 import { PaymentStatusBadge, VisitTypeBadge } from '../components/StatusBadge';
+import FollowupDateField from '../components/FollowupDateField';
 
 function emptyForm() {
   return {
@@ -329,7 +330,7 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
           </div>
 
           {/* Row 2: Visit Type, Reference, Next Follow-up Date */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 5. Visit Type <span className="text-rose-600">*</span>
@@ -365,17 +366,12 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                7. Next Follow-up Date (Optional)
-              </label>
-              <input
-                type="date"
-                value={form.next_followup_date}
-                onChange={(e) => setForm({ ...form, next_followup_date: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600"
-              />
-            </div>
+            <FollowupDateField
+              label="7. Next Follow-up Date (Optional)"
+              baseDate={form.visit_date}
+              value={form.next_followup_date}
+              onChange={(val) => setForm({ ...form, next_followup_date: val })}
+            />
           </div>
 
           {/* Row 3: Fees & Auto Calculations */}

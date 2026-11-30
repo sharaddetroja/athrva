@@ -5,7 +5,6 @@ import {
   CalendarCheck,
   AlertCircle,
   Receipt,
-  Stethoscope,
   MapPin,
   Database,
   Download,
@@ -223,36 +222,33 @@ export default function App() {
         }`}
       >
         {/* Clinic Brand Header */}
-        <div className="p-5 border-b border-emerald-900/90">
+        <div className="p-4 border-b border-emerald-900/90">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-800 border border-emerald-700 flex items-center justify-center shadow-inner shrink-0">
-                <Stethoscope className="w-5 h-5 text-emerald-200" />
-              </div>
-              <div>
-                <h1 className="text-lg font-extrabold tracking-tight text-white leading-tight">
-                  Atharva Homeopathy
-                </h1>
-                <p className="text-[11px] font-medium text-emerald-200/90 mt-0.5">
-                  Dr. Kishan Vasaniya
-                  <br />
-                  Dr. Nandini Vasaniya
-                </p>
-              </div>
+            <div className="flex-1 bg-[#FAFAE8] rounded-xl p-2 shadow-sm border border-emerald-800/40 overflow-hidden">
+              <img
+                src="./atharva-logo.jpg"
+                alt="Atharva Homoeopathy — the natural way to cure | Genetics and cancer research center"
+                className="w-full h-auto object-contain rounded-lg"
+              />
             </div>
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="p-1 rounded-lg hover:bg-emerald-900 text-emerald-200 md:hidden cursor-pointer"
+              className="p-1 rounded-lg hover:bg-emerald-900 text-emerald-200 md:hidden cursor-pointer shrink-0"
               aria-label="Close navigation"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-          <p className="text-[11px] text-emerald-200/75 flex items-start gap-1.5 mt-3 pt-3 border-t border-emerald-900/70 leading-snug">
-            <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-300" />
-            <span>2nd Floor, Capital Market, Morbi, Gujarat, India</span>
-          </p>
+          <div className="mt-3 pt-2.5 border-t border-emerald-900/70 space-y-1">
+            <p className="text-[11px] font-semibold text-emerald-100">
+              Dr. Kishan Vasaniya • Dr. Nandini Vasaniya
+            </p>
+            <p className="text-[11px] text-emerald-200/75 flex items-start gap-1.5 leading-snug">
+              <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-300" />
+              <span>2nd Floor, Capital Market, Morbi, Gujarat, India</span>
+            </p>
+          </div>
         </div>
 
         {/* Vertical Navigation Links */}

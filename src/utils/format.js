@@ -6,6 +6,32 @@ export function todayISO() {
   return `${y}-${m}-${d}`;
 }
 
+export function addDaysISO(baseIso, days) {
+  const src = /^\d{4}-\d{2}-\d{2}$/.test(baseIso) ? baseIso : todayISO();
+  const [y, m, d] = src.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function addMonthsISO(baseIso, months) {
+  const src = /^\d{4}-\d{2}-\d{2}$/.test(baseIso) ? baseIso : todayISO();
+  const [y, m, d] = src.split('-').map(Number);
+  const targetMonth = new Date(y, m - 1 + months, 1);
+  const maxDay = new Date(
+    targetMonth.getFullYear(),
+    targetMonth.getMonth() + 1,
+    0
+  ).getDate();
+  const clampedDay = Math.min(d, maxDay);
+  const yy = targetMonth.getFullYear();
+  const mm = String(targetMonth.getMonth() + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 export function currentMonthISO() {
   return todayISO().slice(0, 7);
 }
