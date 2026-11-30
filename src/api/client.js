@@ -1,61 +1,116 @@
 import { localStore } from './localStore';
 
-let modePromise = null;
-let detectedMode = null; // 'sqlite' | 'browser'
+let healthPromise = null;
+let healthState = null; // { mode: 'sqlite' | 'postgres' | 'browser' | 'unconfigured', needsDatabase?: boolean, pinRequired?: boolean, error?: string }
 
-export async function getStorageMode() {
-  if (detectedMode) return detectedMode;
-  if (!modePromise) {
-    modePromise = (async () => {
+const PIN_SESSION_KEY = 'atharva_clinic_pin';
+
+export function getSavedPin() {
+  try {
+    return sessionStorage.getItem(PIN_SESSION_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedPin(pin) {
+  try {
+    if (pin) sessionStorage.setItem(PIN_SESSION_KEY, pin);
+    else sessionStorage.removeItem(PIN_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function getBackendStatus(force = false) {
+  if (healthState && !force) return healthState;
+  if (!healthPromise || force) {
+    healthPromise = (async () => {
       try {
         const res = await fetch('/api/health', { cache: 'no-store' });
         const ct = res.headers.get('content-type') || '';
-        if (res.ok && ct.includes('application/json')) {
+        if (ct.includes('application/json')) {
           const data = await res.json();
-          if (data && data.ok) {
-            detectedMode = 'sqlite';
-            return detectedMode;
+          if (data.ok) {
+            healthState = {
+              mode: data.mode || 'sqlite',
+              needsDatabase: false,
+              pinRequired: Boolean(data.pinRequired),
+            };
+            return healthState;
+          }
+          if (data.needsDatabase) {
+            healthState = {
+              mode: 'unconfigured',
+              needsDatabase: true,
+              pinRequired: false,
+              error: data.error || 'Cloud database not connected yet.',
+            };
+            return healthState;
           }
         }
       } catch {
-        // No backend server reachable -> use browser storage
+        // No backend reachable
       }
-      detectedMode = 'browser';
-      return detectedMode;
+      healthState = { mode: 'browser', needsDatabase: false, pinRequired: false };
+      return healthState;
     })();
   }
-  return modePromise;
+  return healthPromise;
+}
+
+export async function getStorageMode() {
+  const st = await getBackendStatus();
+  return st.mode;
 }
 
 async function request(url, options = {}) {
+  const pin = getSavedPin();
   const res = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',
+      ...(pin ? { 'x-clinic-pin': pin } : {}),
       ...(options.headers || {}),
     },
     ...options,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.pinRequired = Boolean(data.pinRequired);
+    throw err;
   }
   return data;
 }
 
 async function withStore(remoteFn, localFn) {
-  const mode = await getStorageMode();
-  if (mode === 'sqlite') {
+  const status = await getBackendStatus();
+  if (status.mode === 'sqlite' || status.mode === 'postgres') {
     return remoteFn();
+  }
+  if (status.mode === 'unconfigured') {
+    throw new Error(
+      'Cloud database is not connected yet. Connect Neon Postgres in Vercel Storage and redeploy.'
+    );
   }
   return Promise.resolve().then(localFn);
 }
 
 export const api = {
-  health: () =>
-    withStore(
-      () => request('/api/health'),
-      () => ({ ok: true, mode: 'browser' })
-    ),
+  health: () => getBackendStatus(true),
+
+  verifyPin: async (pin) => {
+    const res = await fetch('/api/auth/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Incorrect Clinic PIN.');
+    setSavedPin(pin);
+    return data;
+  },
 
   getDashboard: (month, today) =>
     withStore(
@@ -180,4 +235,15 @@ export const api = {
       () => request('/api/restore', { method: 'POST', body: JSON.stringify(payload) }),
       () => localStore.restoreBackup(payload)
     ),
+
+  getLocalBrowserBackupCount: () => {
+    try {
+      const b = localStore.downloadBackup();
+      return (b.visits?.length || 0) + (b.expenses?.length || 0);
+    } catch {
+      return 0;
+    }
+  },
+
+  getLocalBrowserBackupData: () => localStore.downloadBackup(),
 };

@@ -13,8 +13,11 @@ import {
   CheckCircle2,
   X,
   Menu,
+  Cloud,
+  Lock,
+  AlertTriangle,
 } from 'lucide-react';
-import { api, getStorageMode } from './api/client';
+import { api, getBackendStatus, getSavedPin } from './api/client';
 import { currentMonthISO, formatINR, todayISO } from './utils/format';
 import Dashboard from './pages/Dashboard';
 import PatientRegister from './pages/PatientRegister';
@@ -29,7 +32,12 @@ export default function App() {
   const [followupInitialTab, setFollowupInitialTab] = useState('dueToday');
   const [refreshKey, setRefreshKey] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [storageMode, setStorageMode] = useState('sqlite');
+  const [storageMode, setStorageMode] = useState('loading');
+  const [pinRequired, setPinRequired] = useState(false);
+  const [pinUnlocked, setPinUnlocked] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [checkingPin, setCheckingPin] = useState(false);
 
   // Badges for nav
   const [badges, setBadges] = useState({
@@ -55,10 +63,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    getStorageMode().then(setStorageMode);
-  }, []);
+    getBackendStatus().then(async (st) => {
+      setStorageMode(st.mode);
+      if (st.pinRequired) {
+        setPinRequired(true);
+        const saved = getSavedPin();
+        if (saved) {
+          try {
+            await api.verifyPin(saved);
+            setPinUnlocked(true);
+            triggerRefresh();
+          } catch {
+            setPinUnlocked(false);
+          }
+        }
+      } else {
+        setPinUnlocked(true);
+      }
+    });
+  }, [triggerRefresh]);
 
   useEffect(() => {
+    if (storageMode === 'loading' || storageMode === 'unconfigured') return;
+    if (pinRequired && !pinUnlocked) return;
     api
       .getDashboard(currentMonthISO(), todayISO())
       .then((res) => {
@@ -69,7 +96,44 @@ export default function App() {
         });
       })
       .catch(() => {});
-  }, [refreshKey]);
+  }, [refreshKey, storageMode, pinRequired, pinUnlocked]);
+
+  const handlePinSubmit = async (e) => {
+    e.preventDefault();
+    setPinError('');
+    setCheckingPin(true);
+    try {
+      await api.verifyPin(pinInput);
+      setPinUnlocked(true);
+      setPinInput('');
+      triggerRefresh();
+    } catch (err) {
+      setPinError(err.message);
+    } finally {
+      setCheckingPin(false);
+    }
+  };
+
+  const handleMigrateBrowserToCloud = async () => {
+    const count = api.getLocalBrowserBackupCount();
+    if (!count) return;
+    if (
+      !window.confirm(
+        `Import ${count} record(s) saved previously in this browser into your Cloud Database? This will replace any current cloud rows.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const data = api.getLocalBrowserBackupData();
+      const res = await api.restoreBackup(data);
+      triggerRefresh();
+      setShowBackupModal(false);
+      showToast(`Imported ${res.counts.visits} visits & ${res.counts.expenses} expenses to Cloud!`);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
 
   const handleNavigate = (page, opts = {}) => {
     if (page === 'followups' && opts.tab) {
@@ -275,49 +339,157 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full font-semibold">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span>Lifetime Local Save Active</span>
+          <div
+            className={`flex items-center gap-2 text-xs px-3 py-1.5 rounded-full font-semibold border ${
+              storageMode === 'unconfigured'
+                ? 'text-amber-800 bg-amber-50 border-amber-200'
+                : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                storageMode === 'unconfigured' ? 'bg-amber-500' : 'bg-emerald-500'
+              }`}
+            />
+            <span>
+              {storageMode === 'postgres'
+                ? 'Cloud Sync Active (Laptop & Mobile)'
+                : storageMode === 'sqlite'
+                ? 'Lifetime Local DB Active'
+                : storageMode === 'unconfigured'
+                ? 'Cloud Database Setup Required'
+                : storageMode === 'browser'
+                ? 'Browser Storage Active'
+                : 'Connecting...'}
+            </span>
           </div>
         </header>
 
         {/* Main Content */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        {activePage === 'dashboard' && (
-          <Dashboard
-            onNavigate={handleNavigate}
-            onQuickFollowup={(patient) => setFollowupTarget(patient)}
-            refreshKey={refreshKey}
-          />
-        )}
+          {storageMode === 'unconfigured' ? (
+            <div className="max-w-2xl mx-auto bg-white border border-amber-200 rounded-2xl shadow-sm p-6 sm:p-8 space-y-5">
+              <div className="flex items-start gap-3">
+                <div className="p-3 rounded-2xl bg-amber-100 text-amber-800 shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-slate-900">
+                    Connect Cloud Database for Laptop & Mobile Sync
+                  </h3>
+                  <p className="text-sm text-slate-600 mt-1">
+                    Your backend API is live on Vercel, and now it just needs your free PostgreSQL
+                    database connected so data appears across your laptop, mobile, and shared link.
+                  </p>
+                </div>
+              </div>
 
-        {activePage === 'register' && (
-          <PatientRegister
-            onDataChanged={triggerRefresh}
-            onCollectPayment={(visit) => setCollectTarget(visit)}
-            refreshKey={refreshKey}
-          />
-        )}
+              <ol className="space-y-3 text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-4 list-decimal list-inside">
+                <li>
+                  Open your project in <strong>Vercel Dashboard</strong> → click the{' '}
+                  <strong>Storage</strong> tab → <strong>Create Database</strong> → choose{' '}
+                  <strong>Neon (Serverless Postgres)</strong> (Free plan) and connect it to this
+                  project.
+                </li>
+                <li>
+                  Vercel automatically adds <code className="px-1.5 py-0.5 bg-white border rounded text-xs">DATABASE_URL</code>{' '}
+                  to your Environment Variables. *(Optional: add{' '}
+                  <code className="px-1.5 py-0.5 bg-white border rounded text-xs">CLINIC_PIN</code>{' '}
+                  if you want a login PIN.)*
+                </li>
+                <li>
+                  Go to <strong>Deployments</strong> in Vercel → click <strong>Redeploy</strong>.
+                  Tables are created automatically on first load!
+                </li>
+              </ol>
 
-        {activePage === 'followups' && (
-          <Followups
-            initialTab={followupInitialTab}
-            onAddFollowupVisit={(patient) => setFollowupTarget(patient)}
-            onDataChanged={triggerRefresh}
-            refreshKey={refreshKey}
-          />
-        )}
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold cursor-pointer"
+                >
+                  <Cloud className="w-4 h-4" />
+                  I Connected Database — Reload App
+                </button>
+              </div>
+            </div>
+          ) : pinRequired && !pinUnlocked ? (
+            <div className="max-w-sm mx-auto mt-10 bg-white border border-slate-200 rounded-2xl shadow-md p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-100 text-emerald-800">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Clinic Access PIN</h3>
+                  <p className="text-xs text-slate-500">Enter PIN for Atharva Homeopathy</p>
+                </div>
+              </div>
+              <form onSubmit={handlePinSubmit} className="space-y-3">
+                <input
+                  type="password"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  placeholder="Enter Clinic PIN"
+                  autoFocus
+                  required
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600"
+                />
+                {pinError && (
+                  <p className="text-xs font-semibold text-rose-600">{pinError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={checkingPin}
+                  className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {checkingPin ? 'Checking...' : 'Unlock Clinic'}
+                </button>
+              </form>
+            </div>
+          ) : storageMode === 'loading' ? (
+            <div className="py-20 text-center text-sm text-slate-500">
+              Connecting to Atharva Homeopathy database...
+            </div>
+          ) : (
+            <>
+              {activePage === 'dashboard' && (
+                <Dashboard
+                  onNavigate={handleNavigate}
+                  onQuickFollowup={(patient) => setFollowupTarget(patient)}
+                  refreshKey={refreshKey}
+                />
+              )}
 
-        {activePage === 'pending' && (
-          <PendingPayments
-            onCollectPayment={(visit) => setCollectTarget(visit)}
-            refreshKey={refreshKey}
-          />
-        )}
+              {activePage === 'register' && (
+                <PatientRegister
+                  onDataChanged={triggerRefresh}
+                  onCollectPayment={(visit) => setCollectTarget(visit)}
+                  refreshKey={refreshKey}
+                />
+              )}
 
-        {activePage === 'expenses' && (
-          <Expenses onDataChanged={triggerRefresh} refreshKey={refreshKey} />
-        )}
+              {activePage === 'followups' && (
+                <Followups
+                  initialTab={followupInitialTab}
+                  onAddFollowupVisit={(patient) => setFollowupTarget(patient)}
+                  onDataChanged={triggerRefresh}
+                  refreshKey={refreshKey}
+                />
+              )}
+
+              {activePage === 'pending' && (
+                <PendingPayments
+                  onCollectPayment={(visit) => setCollectTarget(visit)}
+                  refreshKey={refreshKey}
+                />
+              )}
+
+              {activePage === 'expenses' && (
+                <Expenses onDataChanged={triggerRefresh} refreshKey={refreshKey} />
+              )}
+            </>
+          )}
         </main>
       </div>
 
@@ -369,7 +541,13 @@ export default function App() {
               </button>
             </div>
             <div className="p-5 space-y-4 text-sm text-slate-600">
-              {storageMode === 'sqlite' ? (
+              {storageMode === 'postgres' ? (
+                <p>
+                  Connected to your <strong>Cloud PostgreSQL Database</strong>. All visits,
+                  follow-ups, pending payments, and expenses sync live across your laptop, mobile,
+                  and shared clinic link.
+                </p>
+              ) : storageMode === 'sqlite' ? (
                 <p>
                   Every visit, payment, and expense is saved immediately to your permanent local
                   SQLite database on disk (
@@ -381,10 +559,19 @@ export default function App() {
                 </p>
               ) : (
                 <p>
-                  Running in browser-storage mode (static hosting). Every visit, payment, and
-                  expense is saved permanently in this browser&apos;s local storage across closes
-                  and restarts. Download a JSON backup anytime to move data between devices.
+                  Running in browser-storage mode. Download a JSON backup anytime to move data
+                  between devices.
                 </p>
+              )}
+              {storageMode === 'postgres' && api.getLocalBrowserBackupCount() > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMigrateBrowserToCloud}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs cursor-pointer"
+                >
+                  <Cloud className="w-4 h-4" />
+                  Import {api.getLocalBrowserBackupCount()} Old Browser Record(s) to Cloud DB
+                </button>
               )}
               <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
                 <button
