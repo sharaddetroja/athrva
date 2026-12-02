@@ -37,6 +37,7 @@ db.exec(`
     amount_paid REAL NOT NULL DEFAULT 0,
     pending_amount REAL NOT NULL DEFAULT 0,
     payment_status TEXT NOT NULL CHECK (payment_status IN ('Paid', 'Partially Paid', 'Pending')),
+    payment_method TEXT NOT NULL DEFAULT 'Cash',
     notes TEXT NOT NULL DEFAULT '',
     followup_completed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -73,6 +74,33 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
 `);
+
+// Migrate existing databases to store payment_method directly on visits
+const visitCols = db.prepare('PRAGMA table_info(visits)').all();
+if (!visitCols.some((c) => c.name === 'payment_method')) {
+  db.exec(`ALTER TABLE visits ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'Cash';`);
+  db.exec(`
+    UPDATE visits
+    SET payment_method = COALESCE(
+      (
+        SELECT CASE
+          WHEN COUNT(DISTINCT payment_method) > 1 THEN 'Cash + UPI'
+          ELSE MAX(payment_method)
+        END
+        FROM payments
+        WHERE payments.visit_id = visits.id
+      ),
+      'Cash'
+    );
+  `);
+}
+
+export function normalizePaymentMethod(val) {
+  const s = String(val ?? '').trim().toUpperCase();
+  if (s === 'UPI') return 'UPI';
+  if (s === 'CASH + UPI' || s === 'CASH+UPI') return 'Cash + UPI';
+  return 'Cash';
+}
 
 export function getDbPath() {
   return DB_PATH;

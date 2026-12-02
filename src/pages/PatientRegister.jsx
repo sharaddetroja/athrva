@@ -8,9 +8,16 @@ import {
   IndianRupee,
   RotateCcw,
   Sparkles,
+  Banknote,
+  Smartphone,
+  FileSpreadsheet,
+  FileText,
+  Download,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { computeFees, formatDateDisplay, formatINR, todayISO } from '../utils/format';
+import { downloadVisitsExcel, downloadVisitsNotepad } from '../utils/exportFiles';
 import { PaymentStatusBadge, VisitTypeBadge } from '../components/StatusBadge';
 import FollowupDateField from '../components/FollowupDateField';
 
@@ -26,6 +33,7 @@ function emptyForm() {
     consultation_fees: '',
     medicine_fees: '',
     amount_paid: '',
+    payment_method: 'Cash',
     notes: '',
   };
 }
@@ -36,6 +44,7 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [lastSavedVisit, setLastSavedVisit] = useState(null);
 
   // Quick-fill lookup for returning patients
   const [lookupQuery, setLookupQuery] = useState('');
@@ -98,7 +107,7 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
       ...prev,
       case_number: p.case_number,
       patient_name: p.patient_name,
-      mobile: p.mobile,
+      mobile: String(p.mobile || '').replace(/\D/g, '').slice(-10),
       reference: p.reference || prev.reference,
       visit_type: 'Follow-up Patient',
       visit_date: todayISO(),
@@ -113,12 +122,14 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
     setForm(emptyForm());
     setEditingId(null);
     setError('');
+    setLastSavedVisit(null);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
+    setLastSavedVisit(null);
 
     if (!form.case_number.trim()) {
       setError('Please enter a Case Number.');
@@ -128,8 +139,8 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
       setError('Please enter Patient Name.');
       return;
     }
-    if (!form.mobile.trim()) {
-      setError('Please enter Mobile Number.');
+    if (!/^\d{10}$/.test(form.mobile.trim())) {
+      setError('Mobile Number must be exactly 10 digits (not more or less than 10).');
       return;
     }
     if (calc.overpaid) {
@@ -150,22 +161,27 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
         consultation_fees: Number(form.consultation_fees) || 0,
         medicine_fees: Number(form.medicine_fees) || 0,
         amount_paid: Number(form.amount_paid) || 0,
+        payment_method: form.payment_method === 'UPI' ? 'UPI' : 'Cash',
         notes: form.notes.trim(),
       };
 
+      let savedRes;
       if (editingId) {
-        await api.updateVisit(editingId, payload);
+        savedRes = await api.updateVisit(editingId, payload);
         setSuccessMsg('Visit updated successfully.');
       } else {
-        await api.createVisit(payload);
+        savedRes = await api.createVisit(payload);
         setSuccessMsg('Patient visit saved successfully.');
       }
 
+      if (savedRes?.visit) {
+        setLastSavedVisit(savedRes.visit);
+      }
       setForm(emptyForm());
       setEditingId(null);
       await loadVisits();
       onDataChanged();
-      setTimeout(() => setSuccessMsg(''), 3500);
+      setTimeout(() => setSuccessMsg(''), 4000);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -175,10 +191,11 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
 
   const handleEdit = (v) => {
     setEditingId(v.id);
+    setLastSavedVisit(null);
     setForm({
       case_number: v.case_number,
       patient_name: v.patient_name,
-      mobile: v.mobile,
+      mobile: String(v.mobile || '').replace(/\D/g, '').slice(-10),
       visit_date: v.visit_date,
       visit_type: v.visit_type,
       reference: v.reference || '',
@@ -186,6 +203,7 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
       consultation_fees: String(v.consultation_fees ?? 0),
       medicine_fees: String(v.medicine_fees ?? 0),
       amount_paid: String(v.amount_paid ?? 0),
+      payment_method: v.payment_method === 'UPI' ? 'UPI' : 'Cash',
       notes: v.notes || '',
     });
     setError('');
@@ -302,13 +320,35 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                3. Mobile Number <span className="text-rose-600">*</span>
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  3. Mobile Number <span className="text-rose-600">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-semibold tabular-nums ${
+                    form.mobile.length === 10
+                      ? 'text-emerald-700'
+                      : form.mobile.length > 0
+                      ? 'text-amber-700'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {form.mobile.length}/10
+                </span>
+              </div>
               <input
                 type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                pattern="[0-9]{10}"
+                title="Enter exactly 10 digits"
                 value={form.mobile}
-                onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    mobile: e.target.value.replace(/\D/g, '').slice(0, 10),
+                  })
+                }
                 placeholder="10-digit mobile"
                 required
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
@@ -374,94 +414,124 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
             />
           </div>
 
-          {/* Row 3: Fees & Auto Calculations */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 bg-slate-50 border border-slate-200 rounded-2xl p-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                8. Consultation Fees (₹)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.consultation_fees}
-                onChange={(e) => setForm({ ...form, consultation_fees: e.target.value })}
-                placeholder="0"
-                className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                9. Medicine Fees (₹)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.medicine_fees}
-                onChange={(e) => setForm({ ...form, medicine_fees: e.target.value })}
-                placeholder="0"
-                className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
-                10. Total Fees (Auto)
-              </label>
-              <div className="px-3 py-2 text-sm font-extrabold text-slate-900 bg-slate-100 border border-slate-200 rounded-xl tabular-nums">
-                {formatINR(calc.totalFees)}
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-semibold text-slate-700">
-                  11. Amount Paid (₹)
+          {/* Row 3: Fees, Payment Mode (Cash / UPI) & Auto Calculations */}
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  8. Consultation Fees (₹)
                 </label>
-                {calc.totalFees > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, amount_paid: String(calc.totalFees) })}
-                    className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
-                  >
-                    Full
-                  </button>
-                )}
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.consultation_fees}
+                  onChange={(e) => setForm({ ...form, consultation_fees: e.target.value })}
+                  placeholder="0"
+                  className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
+                />
               </div>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.amount_paid}
-                onChange={(e) => setForm({ ...form, amount_paid: e.target.value })}
-                placeholder="0"
-                className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
-              />
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  9. Medicine Fees (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.medicine_fees}
+                  onChange={(e) => setForm({ ...form, medicine_fees: e.target.value })}
+                  placeholder="0"
+                  className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
+                  10. Total Fees (Auto)
+                </label>
+                <div className="px-3 py-2 text-sm font-extrabold text-slate-900 bg-slate-100 border border-slate-200 rounded-xl tabular-nums">
+                  {formatINR(calc.totalFees)}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    11. Amount Paid (₹)
+                  </label>
+                  {calc.totalFees > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, amount_paid: String(calc.totalFees) })}
+                      className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      Full
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.amount_paid}
+                  onChange={(e) => setForm({ ...form, amount_paid: e.target.value })}
+                  placeholder="0"
+                  className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-600 tabular-nums"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
-                12. Pending Amount (Auto)
-              </label>
-              <div
-                className={`px-3 py-2 text-sm font-extrabold rounded-xl border tabular-nums ${
-                  calc.pendingAmount > 0
-                    ? 'bg-rose-50 border-rose-200 text-rose-700'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                }`}
-              >
-                {formatINR(calc.pendingAmount)}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-200/80">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  12. Payment Mode (Cash / UPI)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'Cash', label: 'Cash', Icon: Banknote },
+                    { id: 'UPI', label: 'UPI', Icon: Smartphone },
+                  ].map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setForm({ ...form, payment_method: id })}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                        form.payment_method === id
+                          ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
-                13. Payment Status (Auto)
-              </label>
-              <div className="h-[38px] flex items-center">
-                <PaymentStatusBadge status={calc.paymentStatus} />
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
+                  13. Pending Amount (Auto)
+                </label>
+                <div
+                  className={`px-3 py-2 text-sm font-extrabold rounded-xl border tabular-nums ${
+                    calc.pendingAmount > 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-700'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  }`}
+                >
+                  {formatINR(calc.pendingAmount)}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
+                  14. Payment Status (Auto)
+                </label>
+                <div className="h-[38px] flex items-center">
+                  <PaymentStatusBadge status={calc.paymentStatus} />
+                </div>
               </div>
             </div>
           </div>
@@ -470,7 +540,7 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
           <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-4">
             <div className="flex-1">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                14. Notes (Optional, short note)
+                15. Notes (Optional, short note)
               </label>
               <input
                 type="text"
@@ -506,9 +576,54 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
               {error}
             </div>
           )}
-          {successMsg && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
-              {successMsg}
+          {(successMsg || lastSavedVisit) && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-medium flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  {successMsg ||
+                    `Saved ${lastSavedVisit.patient_name} (Case #${lastSavedVisit.case_number})`}
+                </span>
+              </div>
+              {lastSavedVisit && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-emerald-800 font-semibold">Download Receipt:</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadVisitsExcel(
+                        [lastSavedVisit],
+                        `patient-case-${lastSavedVisit.case_number}`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold cursor-pointer transition"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Excel File (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadVisitsNotepad([lastSavedVisit], {
+                        title: `PATIENT RECEIPT — CASE #${lastSavedVisit.case_number}`,
+                        filenamePrefix: `patient-case-${lastSavedVisit.case_number}`,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer transition"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Notepad File (.txt)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLastSavedVisit(null)}
+                    className="p-1 rounded-lg text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                    aria-label="Dismiss"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </form>
@@ -525,6 +640,38 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* Download Register Options: Excel & Notepad */}
+            <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1">
+              <span className="inline-flex items-center gap-1 pl-2 pr-1 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                <Download className="w-3.5 h-3.5" />
+                Download:
+              </span>
+              <button
+                type="button"
+                disabled={visits.length === 0}
+                onClick={() => downloadVisitsExcel(visits, 'atharva-patient-register')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-bold transition cursor-pointer"
+                title="Download Excel File (.xlsx)"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                disabled={visits.length === 0}
+                onClick={() =>
+                  downloadVisitsNotepad(visits, {
+                    title: 'PATIENT VISIT & PAYMENT REGISTER',
+                    filenamePrefix: 'atharva-patient-register',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer"
+                title="Download Notepad File (.txt)"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Notepad (.txt)
+              </button>
+            </div>
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -647,7 +794,22 @@ export default function PatientRegister({ onDataChanged, onCollectPayment, refre
                       {formatINR(v.total_fees)}
                     </td>
                     <td className="py-3 px-4 text-right font-semibold tabular-nums text-emerald-700">
-                      {formatINR(v.amount_paid)}
+                      <div>{formatINR(v.amount_paid)}</div>
+                      {Number(v.amount_paid) > 0 && (
+                        <div className="mt-0.5">
+                          <span
+                            className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                              v.payment_method === 'UPI'
+                                ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                : v.payment_method === 'Cash + UPI'
+                                ? 'bg-violet-50 text-violet-700 border-violet-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            {v.payment_method || 'Cash'}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right font-bold tabular-nums">
                       <span className={v.pending_amount > 0 ? 'text-rose-700' : 'text-slate-400'}>

@@ -6,9 +6,13 @@ import {
   Search,
   CheckCircle2,
   Phone,
+  Download,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { formatDateDisplay, formatINR, todayISO } from '../utils/format';
+import { downloadVisitsExcel, downloadVisitsNotepad } from '../utils/exportFiles';
 import { PaymentStatusBadge } from '../components/StatusBadge';
 
 const FILTER_OPTIONS = [
@@ -171,6 +175,35 @@ export default function PendingPayments({ onCollectPayment, refreshKey }) {
                   Reset
                 </button>
               )}
+            </div>
+            <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1">
+              <span className="inline-flex items-center gap-1 pl-2 pr-1 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                <Download className="w-3.5 h-3.5" />
+                Download:
+              </span>
+              <button
+                type="button"
+                disabled={items.length === 0}
+                onClick={() => downloadVisitsExcel(items, 'atharva-pending-payments')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-bold transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                disabled={items.length === 0}
+                onClick={() =>
+                  downloadVisitsNotepad(items, {
+                    title: 'PENDING PAYMENTS REPORT',
+                    filenamePrefix: 'atharva-pending-payments',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Notepad (.txt)
+              </button>
             </div>
           </div>
         </div>

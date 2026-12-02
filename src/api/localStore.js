@@ -37,6 +37,13 @@ function normalizeDate(val, fallback) {
   return fallback;
 }
 
+function normalizePaymentMethod(val) {
+  const s = String(val ?? '').trim().toUpperCase();
+  if (s === 'UPI') return 'UPI';
+  if (s === 'CASH + UPI' || s === 'CASH+UPI') return 'Cash + UPI';
+  return 'Cash';
+}
+
 function computeLatestFollowups(visits, today) {
   const sorted = [...visits].sort((a, b) => {
     if (b.visit_date !== a.visit_date) return b.visit_date.localeCompare(a.visit_date);
@@ -248,12 +255,15 @@ export const localStore = {
     const mobile = String(body.mobile ?? '').trim();
     if (!caseNumber) throw new Error('Case Number is required.');
     if (!patientName) throw new Error('Patient Name is required.');
-    if (!mobile) throw new Error('Mobile Number is required.');
+    if (!/^\d{10}$/.test(mobile)) {
+      throw new Error('Mobile Number must be exactly 10 digits.');
+    }
 
     const visitDate = normalizeDate(body.visit_date, todayISO());
     const visitType =
       body.visit_type === 'Follow-up Patient' ? 'Follow-up Patient' : 'New Patient';
     const fin = computeFees(body.consultation_fees, body.medicine_fees, body.amount_paid);
+    const paymentMethod = normalizePaymentMethod(body.payment_method);
     const now = new Date().toISOString();
 
     const visit = {
@@ -273,6 +283,7 @@ export const localStore = {
       amount_paid: fin.amountPaid,
       pending_amount: fin.pendingAmount,
       payment_status: fin.paymentStatus,
+      payment_method: paymentMethod,
       notes: String(body.notes ?? '').trim(),
       followup_completed: 0,
       created_at: now,
@@ -286,7 +297,7 @@ export const localStore = {
         visit_id: visit.id,
         amount: fin.amountPaid,
         payment_date: visitDate,
-        payment_method: String(body.payment_method || 'Cash'),
+        payment_method: paymentMethod,
         note: 'Initial visit payment',
         created_at: now,
       });
@@ -307,12 +318,18 @@ export const localStore = {
     if (!caseNumber || !patientName || !mobile) {
       throw new Error('Case Number, Patient Name, and Mobile are required.');
     }
+    if (!/^\d{10}$/.test(mobile)) {
+      throw new Error('Mobile Number must be exactly 10 digits.');
+    }
 
     const visitDate = normalizeDate(body.visit_date, existing.visit_date);
     const fin = computeFees(
       body.consultation_fees ?? existing.consultation_fees,
       body.medicine_fees ?? existing.medicine_fees,
       body.amount_paid ?? existing.amount_paid
+    );
+    const paymentMethod = normalizePaymentMethod(
+      body.payment_method ?? existing.payment_method
     );
 
     const updated = {
@@ -333,6 +350,7 @@ export const localStore = {
       amount_paid: fin.amountPaid,
       pending_amount: fin.pendingAmount,
       payment_status: fin.paymentStatus,
+      payment_method: paymentMethod,
       notes: String(body.notes ?? existing.notes).trim(),
       updated_at: new Date().toISOString(),
     };
@@ -350,7 +368,7 @@ export const localStore = {
             visit_id: updated.id,
             amount: fin.amountPaid,
             payment_date: visitDate,
-            payment_method: 'Cash',
+            payment_method: paymentMethod,
             note: 'Visit payment',
             created_at: new Date().toISOString(),
           });
@@ -361,11 +379,13 @@ export const localStore = {
           visit_id: updated.id,
           amount: diff,
           payment_date: todayISO(),
-          payment_method: 'Cash',
+          payment_method: paymentMethod,
           note: 'Edited visit adjustment',
           created_at: new Date().toISOString(),
         });
       }
+    } else if (visitPayments.length === 1 && body.payment_method) {
+      visitPayments[0].payment_method = paymentMethod;
     }
 
     saveDb(state);
@@ -464,6 +484,7 @@ export const localStore = {
     }
 
     const paymentDate = normalizeDate(body.payment_date, todayISO());
+    const paymentMethod = normalizePaymentMethod(body.payment_method);
     const fin = computeFees(
       visit.consultation_fees,
       visit.medicine_fees,
@@ -475,14 +496,24 @@ export const localStore = {
       visit_id: visit.id,
       amount: collectAmount,
       payment_date: paymentDate,
-      payment_method: String(body.payment_method || 'Cash').trim() || 'Cash',
+      payment_method: paymentMethod,
       note: String(body.note || 'Pending payment collected').trim(),
       created_at: new Date().toISOString(),
     });
 
+    const methods = [
+      ...new Set(
+        state.payments
+          .filter((p) => p.visit_id === visit.id && Number(p.amount) > 0)
+          .map((p) => p.payment_method)
+          .filter(Boolean)
+      ),
+    ];
+
     visit.amount_paid = fin.amountPaid;
     visit.pending_amount = fin.pendingAmount;
     visit.payment_status = fin.paymentStatus;
+    visit.payment_method = methods.length > 1 ? methods.join(' + ') : methods[0] || paymentMethod;
     visit.updated_at = new Date().toISOString();
 
     saveDb(state);
@@ -563,9 +594,13 @@ export const localStore = {
       ...payments.map((p) => Number(p.id) || 0),
       ...body.expenses.map((e) => Number(e.id) || 0)
     );
+    const visits = body.visits.map((v) => ({
+      ...v,
+      payment_method: normalizePaymentMethod(v.payment_method),
+    }));
     saveDb({
       nextId: maxId + 1,
-      visits: body.visits,
+      visits,
       payments,
       expenses: body.expenses,
     });

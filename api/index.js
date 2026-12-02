@@ -4,6 +4,7 @@ import {
   ensureSchema,
   round2,
   computeVisitFinancials,
+  normalizePaymentMethod,
   localToday,
 } from './db.js';
 
@@ -411,13 +412,16 @@ export default async function handler(req, res) {
 
       if (!caseNumber) return sendJson(res, 400, { error: 'Case Number is required.' });
       if (!patientName) return sendJson(res, 400, { error: 'Patient Name is required.' });
-      if (!mobile) return sendJson(res, 400, { error: 'Mobile Number is required.' });
+      if (!/^\d{10}$/.test(mobile)) {
+        return sendJson(res, 400, { error: 'Mobile Number must be exactly 10 digits.' });
+      }
 
       const fin = computeVisitFinancials(
         body.consultation_fees,
         body.medicine_fees,
         body.amount_paid
       );
+      const paymentMethod = normalizePaymentMethod(body.payment_method);
 
       const client = await pool.connect();
       try {
@@ -427,8 +431,8 @@ export default async function handler(req, res) {
             case_number, patient_name, mobile, visit_date, visit_type,
             reference, next_followup_date,
             consultation_fees, medicine_fees, total_fees,
-            amount_paid, pending_amount, payment_status, notes, followup_completed
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,0)
+            amount_paid, pending_amount, payment_status, payment_method, notes, followup_completed
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0)
           RETURNING *`,
           [
             caseNumber,
@@ -444,6 +448,7 @@ export default async function handler(req, res) {
             fin.amount_paid,
             fin.pending_amount,
             fin.payment_status,
+            paymentMethod,
             notes,
           ]
         );
@@ -457,7 +462,7 @@ export default async function handler(req, res) {
               created.id,
               fin.amount_paid,
               visitDate,
-              String(body.payment_method || 'Cash'),
+              paymentMethod,
               'Initial visit payment',
             ]
           );
@@ -503,11 +508,17 @@ export default async function handler(req, res) {
             error: 'Case Number, Patient Name, and Mobile are required.',
           });
         }
+        if (!/^\d{10}$/.test(mobile)) {
+          return sendJson(res, 400, { error: 'Mobile Number must be exactly 10 digits.' });
+        }
 
         const fin = computeVisitFinancials(
           body.consultation_fees ?? existing.consultation_fees,
           body.medicine_fees ?? existing.medicine_fees,
           body.amount_paid ?? existing.amount_paid
+        );
+        const paymentMethod = normalizePaymentMethod(
+          body.payment_method ?? existing.payment_method
         );
 
         const client = await pool.connect();
@@ -518,9 +529,9 @@ export default async function handler(req, res) {
               case_number = $1, patient_name = $2, mobile = $3, visit_date = $4, visit_type = $5,
               reference = $6, next_followup_date = $7,
               consultation_fees = $8, medicine_fees = $9, total_fees = $10,
-              amount_paid = $11, pending_amount = $12, payment_status = $13, notes = $14,
+              amount_paid = $11, pending_amount = $12, payment_status = $13, payment_method = $14, notes = $15,
               updated_at = NOW()
-             WHERE id = $15
+             WHERE id = $16
              RETURNING *`,
             [
               caseNumber,
@@ -536,6 +547,7 @@ export default async function handler(req, res) {
               fin.amount_paid,
               fin.pending_amount,
               fin.payment_status,
+              paymentMethod,
               notes,
               visitId,
             ]
@@ -555,17 +567,22 @@ export default async function handler(req, res) {
               if (fin.amount_paid > 0) {
                 await client.query(
                   `INSERT INTO payments (visit_id, amount, payment_date, payment_method, note)
-                   VALUES ($1, $2, $3, 'Cash', 'Visit payment')`,
-                  [visitId, fin.amount_paid, visitDate]
+                   VALUES ($1, $2, $3, $4, 'Visit payment')`,
+                  [visitId, fin.amount_paid, visitDate, paymentMethod]
                 );
               }
             } else {
               await client.query(
                 `INSERT INTO payments (visit_id, amount, payment_date, payment_method, note)
-                 VALUES ($1, $2, $3, 'Cash', 'Edited visit adjustment')`,
-                [visitId, diff, localToday()]
+                 VALUES ($1, $2, $3, $4, 'Edited visit adjustment')`,
+                [visitId, diff, localToday(), paymentMethod]
               );
             }
+          } else if (paymentCount === 1 && body.payment_method) {
+            await client.query('UPDATE payments SET payment_method = $1 WHERE visit_id = $2', [
+              paymentMethod,
+              visitId,
+            ]);
           }
 
           await client.query('COMMIT');
@@ -609,7 +626,7 @@ export default async function handler(req, res) {
         }
 
         const paymentDate = normalizeDate(body.payment_date, localToday());
-        const paymentMethod = String(body.payment_method || 'Cash').trim() || 'Cash';
+        const paymentMethod = normalizePaymentMethod(body.payment_method);
         const note = String(body.note || 'Pending payment collected').trim();
         const newPaid = round2(visit.amount_paid + collectAmount);
         const fin = computeVisitFinancials(visit.consultation_fees, visit.medicine_fees, newPaid);
@@ -622,12 +639,20 @@ export default async function handler(req, res) {
              VALUES ($1, $2, $3, $4, $5)`,
             [visitId, collectAmount, paymentDate, paymentMethod, note]
           );
+          const methodRes = await client.query(
+            'SELECT DISTINCT payment_method FROM payments WHERE visit_id = $1 AND amount > 0',
+            [visitId]
+          );
+          const methods = [...new Set(methodRes.rows.map((r) => r.payment_method).filter(Boolean))];
+          const visitMethod =
+            methods.length > 1 ? methods.join(' + ') : methods[0] || paymentMethod;
+
           const updRes = await client.query(
             `UPDATE visits SET
-              amount_paid = $1, pending_amount = $2, payment_status = $3, updated_at = NOW()
-             WHERE id = $4
+              amount_paid = $1, pending_amount = $2, payment_status = $3, payment_method = $4, updated_at = NOW()
+             WHERE id = $5
              RETURNING *`,
-            [fin.amount_paid, fin.pending_amount, fin.payment_status, visitId]
+            [fin.amount_paid, fin.pending_amount, fin.payment_status, visitMethod, visitId]
           );
           await client.query('COMMIT');
           return sendJson(res, 200, { visit: updRes.rows[0] });
@@ -822,8 +847,8 @@ export default async function handler(req, res) {
               id, case_number, patient_name, mobile, visit_date, visit_type,
               reference, next_followup_date,
               consultation_fees, medicine_fees, total_fees,
-              amount_paid, pending_amount, payment_status, notes, followup_completed
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+              amount_paid, pending_amount, payment_status, payment_method, notes, followup_completed
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
             [
               v.id,
               String(v.case_number || ''),
@@ -839,6 +864,7 @@ export default async function handler(req, res) {
               fin.amount_paid,
               fin.pending_amount,
               fin.payment_status,
+              normalizePaymentMethod(v.payment_method),
               String(v.notes || ''),
               v.followup_completed ? 1 : 0,
             ]

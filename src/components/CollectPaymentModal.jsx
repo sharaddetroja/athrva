@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, IndianRupee, CheckCircle2, History } from 'lucide-react';
+import { X, IndianRupee, CheckCircle2, History, Banknote, Smartphone } from 'lucide-react';
 import { api } from '../api/client';
 import { formatDateDisplay, formatINR, round2, todayISO } from '../utils/format';
 import { PaymentStatusBadge } from './StatusBadge';
@@ -146,19 +146,23 @@ export default function CollectPaymentModal({ visit, onClose, onSuccess }) {
               <label className="block text-xs font-semibold text-slate-600 mb-1.5">
                 Payment Mode
               </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {['Cash', 'UPI', 'Card'].map((mode) => (
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'Cash', label: 'Cash', Icon: Banknote },
+                  { id: 'UPI', label: 'UPI', Icon: Smartphone },
+                ].map(({ id, label, Icon }) => (
                   <button
-                    key={mode}
+                    key={id}
                     type="button"
-                    onClick={() => setPaymentMethod(mode)}
-                    className={`py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                      paymentMethod === mode
+                    onClick={() => setPaymentMethod(id)}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                      paymentMethod === id
                         ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {mode}
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
                   </button>
                 ))}
               </div>

@@ -46,6 +46,7 @@ export async function ensureSchema() {
       amount_paid DOUBLE PRECISION NOT NULL DEFAULT 0,
       pending_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
       payment_status TEXT NOT NULL CHECK (payment_status IN ('Paid', 'Partially Paid', 'Pending')),
+      payment_method TEXT NOT NULL DEFAULT 'Cash',
       notes TEXT NOT NULL DEFAULT '',
       followup_completed INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -80,8 +81,17 @@ export async function ensureSchema() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
+
+    ALTER TABLE visits ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'Cash';
   `);
   globalThis.__atharvaSchemaReady = true;
+}
+
+export function normalizePaymentMethod(val) {
+  const s = String(val ?? '').trim().toUpperCase();
+  if (s === 'UPI') return 'UPI';
+  if (s === 'CASH + UPI' || s === 'CASH+UPI') return 'Cash + UPI';
+  return 'Cash';
 }
 
 export function round2(n) {

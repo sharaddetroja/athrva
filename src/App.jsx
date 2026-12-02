@@ -15,9 +15,12 @@ import {
   Cloud,
   Lock,
   AlertTriangle,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 import { api, getBackendStatus, getSavedPin } from './api/client';
 import { currentMonthISO, formatINR, todayISO } from './utils/format';
+import { downloadFullClinicExcel, downloadFullClinicNotepad } from './utils/exportFiles';
 import Dashboard from './pages/Dashboard';
 import PatientRegister from './pages/PatientRegister';
 import Followups from './pages/Followups';
@@ -153,6 +156,26 @@ export default function App() {
       a.click();
       URL.revokeObjectURL(url);
       showToast('Backup file downloaded.');
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDownloadExcel = async () => {
+    try {
+      const data = await api.downloadBackup();
+      downloadFullClinicExcel(data);
+      showToast('Excel file (.xlsx) downloaded.');
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDownloadNotepad = async () => {
+    try {
+      const data = await api.downloadBackup();
+      downloadFullClinicNotepad(data);
+      showToast('Notepad file (.txt) downloaded.');
     } catch (err) {
       alert(err.message);
     }
@@ -298,16 +321,16 @@ export default function App() {
           })}
         </nav>
 
-        {/* Sidebar Footer: Lifetime Storage & Backup */}
+        {/* Sidebar Footer: Lifetime Storage, Download & Backup */}
         <div className="p-3.5 border-t border-emerald-900/90">
           <button
             type="button"
             onClick={() => setShowBackupModal(true)}
             className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-900/90 hover:bg-emerald-800 border border-emerald-700/70 text-xs font-semibold text-emerald-100 transition cursor-pointer"
-            title="All data is stored permanently in local database. Click to backup or restore."
+            title="Download Excel, Notepad, or Backup JSON"
           >
-            <Database className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-            <span>Saved Locally • Backup</span>
+            <Download className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            <span>Download & Backup</span>
           </button>
         </div>
       </aside>
@@ -569,25 +592,52 @@ export default function App() {
                   Import {api.getLocalBrowserBackupCount()} Old Browser Record(s) to Cloud DB
                 </button>
               )}
-              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadBackup}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  Download Backup (.json)
-                </button>
-                <label className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs cursor-pointer">
-                  <Upload className="w-4 h-4" />
-                  Restore Backup
-                  <input
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={handleRestoreFile}
-                    className="hidden"
-                  />
-                </label>
+              <div className="space-y-2.5 pt-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Download Reports
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadExcel}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    Excel File (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadNotepad}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4" />
+                    Notepad File (.txt)
+                  </button>
+                </div>
+
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500 pt-2">
+                  Database Backup & Restore
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackup}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    Backup (.json)
+                  </button>
+                  <label className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs cursor-pointer">
+                    <Upload className="w-4 h-4" />
+                    Restore Backup
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={handleRestoreFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
             </div>
           </div>

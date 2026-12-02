@@ -6,6 +6,7 @@ import {
   db,
   getDbPath,
   computeVisitFinancials,
+  normalizePaymentMethod,
   localToday,
   localMonth,
   round2,
@@ -383,13 +384,16 @@ function handleApi(req, res, url) {
 
         if (!caseNumber) return sendJson(res, 400, { error: 'Case Number is required.' });
         if (!patientName) return sendJson(res, 400, { error: 'Patient Name is required.' });
-        if (!mobile) return sendJson(res, 400, { error: 'Mobile Number is required.' });
+        if (!/^\d{10}$/.test(mobile)) {
+          return sendJson(res, 400, { error: 'Mobile Number must be exactly 10 digits.' });
+        }
 
         const fin = computeVisitFinancials(
           body.consultation_fees,
           body.medicine_fees,
           body.amount_paid
         );
+        const paymentMethod = normalizePaymentMethod(body.payment_method);
 
         db.exec('BEGIN');
         try {
@@ -399,8 +403,8 @@ function handleApi(req, res, url) {
                 case_number, patient_name, mobile, visit_date, visit_type,
                 reference, next_followup_date,
                 consultation_fees, medicine_fees, total_fees,
-                amount_paid, pending_amount, payment_status, notes, followup_completed
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+                amount_paid, pending_amount, payment_status, payment_method, notes, followup_completed
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
             )
             .run(
               caseNumber,
@@ -416,6 +420,7 @@ function handleApi(req, res, url) {
               fin.amount_paid,
               fin.pending_amount,
               fin.payment_status,
+              paymentMethod,
               notes
             );
 
@@ -428,7 +433,7 @@ function handleApi(req, res, url) {
               visitId,
               fin.amount_paid,
               visitDate,
-              String(body.payment_method || 'Cash'),
+              paymentMethod,
               'Initial visit payment'
             );
           }
@@ -472,11 +477,17 @@ function handleApi(req, res, url) {
           if (!caseNumber || !patientName || !mobile) {
             return sendJson(res, 400, { error: 'Case Number, Patient Name, and Mobile are required.' });
           }
+          if (!/^\d{10}$/.test(mobile)) {
+            return sendJson(res, 400, { error: 'Mobile Number must be exactly 10 digits.' });
+          }
 
           const fin = computeVisitFinancials(
             body.consultation_fees ?? existing.consultation_fees,
             body.medicine_fees ?? existing.medicine_fees,
             body.amount_paid ?? existing.amount_paid
+          );
+          const paymentMethod = normalizePaymentMethod(
+            body.payment_method ?? existing.payment_method
           );
 
           db.exec('BEGIN');
@@ -486,7 +497,7 @@ function handleApi(req, res, url) {
                 case_number = ?, patient_name = ?, mobile = ?, visit_date = ?, visit_type = ?,
                 reference = ?, next_followup_date = ?,
                 consultation_fees = ?, medicine_fees = ?, total_fees = ?,
-                amount_paid = ?, pending_amount = ?, payment_status = ?, notes = ?,
+                amount_paid = ?, pending_amount = ?, payment_status = ?, payment_method = ?, notes = ?,
                 updated_at = datetime('now', 'localtime')
                WHERE id = ?`
             ).run(
@@ -503,36 +514,41 @@ function handleApi(req, res, url) {
               fin.amount_paid,
               fin.pending_amount,
               fin.payment_status,
+              paymentMethod,
               notes,
               visitId
             );
 
-            // Sync payment ledger if amount_paid changed during edit
+            // Sync payment ledger if amount_paid or payment_method changed during edit
             const paidSumRow = db
               .prepare('SELECT COALESCE(SUM(amount), 0) AS s FROM payments WHERE visit_id = ?')
               .get(visitId);
             const currentLedgerSum = round2(paidSumRow.s);
             const diff = round2(fin.amount_paid - currentLedgerSum);
+            const paymentCount = db
+              .prepare('SELECT COUNT(*) AS c FROM payments WHERE visit_id = ?')
+              .get(visitId).c;
 
             if (Math.abs(diff) >= 0.01) {
-              const paymentCount = db
-                .prepare('SELECT COUNT(*) AS c FROM payments WHERE visit_id = ?')
-                .get(visitId).c;
-
               if (paymentCount <= 1 && fin.amount_paid >= 0) {
                 db.prepare('DELETE FROM payments WHERE visit_id = ?').run(visitId);
                 if (fin.amount_paid > 0) {
                   db.prepare(
                     `INSERT INTO payments (visit_id, amount, payment_date, payment_method, note)
-                     VALUES (?, ?, ?, 'Cash', 'Visit payment')`
-                  ).run(visitId, fin.amount_paid, visitDate);
+                     VALUES (?, ?, ?, ?, 'Visit payment')`
+                  ).run(visitId, fin.amount_paid, visitDate, paymentMethod);
                 }
               } else {
                 db.prepare(
                   `INSERT INTO payments (visit_id, amount, payment_date, payment_method, note)
-                   VALUES (?, ?, ?, 'Cash', 'Edited visit adjustment')`
-                ).run(visitId, diff, localToday());
+                   VALUES (?, ?, ?, ?, 'Edited visit adjustment')`
+                ).run(visitId, diff, localToday(), paymentMethod);
               }
+            } else if (paymentCount === 1 && body.payment_method) {
+              db.prepare('UPDATE payments SET payment_method = ? WHERE visit_id = ?').run(
+                paymentMethod,
+                visitId
+              );
             }
 
             db.exec('COMMIT');
@@ -576,7 +592,7 @@ function handleApi(req, res, url) {
           }
 
           const paymentDate = normalizeDate(body.payment_date, localToday());
-          const paymentMethod = String(body.payment_method || 'Cash').trim() || 'Cash';
+          const paymentMethod = normalizePaymentMethod(body.payment_method);
           const note = String(body.note || 'Pending payment collected').trim();
 
           const newPaid = round2(visit.amount_paid + collectAmount);
@@ -593,12 +609,19 @@ function handleApi(req, res, url) {
                VALUES (?, ?, ?, ?, ?)`
             ).run(visitId, collectAmount, paymentDate, paymentMethod, note);
 
+            const methodRows = db
+              .prepare('SELECT DISTINCT payment_method FROM payments WHERE visit_id = ? AND amount > 0')
+              .all(visitId);
+            const methods = [...new Set(methodRows.map((r) => r.payment_method).filter(Boolean))];
+            const visitMethod =
+              methods.length > 1 ? methods.join(' + ') : methods[0] || paymentMethod;
+
             db.prepare(
               `UPDATE visits SET
-                amount_paid = ?, pending_amount = ?, payment_status = ?,
+                amount_paid = ?, pending_amount = ?, payment_status = ?, payment_method = ?,
                 updated_at = datetime('now', 'localtime')
                WHERE id = ?`
-            ).run(fin.amount_paid, fin.pending_amount, fin.payment_status, visitId);
+            ).run(fin.amount_paid, fin.pending_amount, fin.payment_status, visitMethod, visitId);
 
             db.exec('COMMIT');
             const updated = db.prepare('SELECT * FROM visits WHERE id = ?').get(visitId);
@@ -810,9 +833,9 @@ function handleApi(req, res, url) {
               id, case_number, patient_name, mobile, visit_date, visit_type,
               reference, next_followup_date,
               consultation_fees, medicine_fees, total_fees,
-              amount_paid, pending_amount, payment_status, notes, followup_completed,
+              amount_paid, pending_amount, payment_status, payment_method, notes, followup_completed,
               created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           );
 
           for (const v of body.visits) {
@@ -832,6 +855,7 @@ function handleApi(req, res, url) {
               fin.amount_paid,
               fin.pending_amount,
               fin.payment_status,
+              normalizePaymentMethod(v.payment_method),
               String(v.notes || ''),
               v.followup_completed ? 1 : 0,
               v.created_at || localToday(),
